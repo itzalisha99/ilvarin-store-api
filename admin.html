@@ -77,6 +77,11 @@
     <p id="saveMsg" class="msg"></p>
     <p class="hint">After saving, the live shop shows the new names and prices when the page is reloaded. New products appear in the All Items section. Leave a price empty when a product has no price yet — it will show as WhatsApp-only, with no add-to-cart button. Removing a product deletes it from the shop right away.</p>
     <p class="hint"><a href="https://ilvarin-3d-best-sellers.vercel.app/" target="_blank" rel="noopener">Open the live shop &nearr;</a></p>
+    <h2>Orders (<span id="orderCount">0</span>)</h2>
+    <div id="orderList"></div>
+    <button id="refreshOrdersBtn" class="secondary" type="button">Refresh orders</button>
+    <p id="orderMsg" class="msg"></p>
+    <p class="hint">New COD orders from the shop appear here as well as on WhatsApp. Tap an order's delete button twice to remove it.</p>
     <button id="logoutBtn" class="logout" type="button">Log out</button>
   </div>
 </div>
@@ -287,7 +292,83 @@
         loginBox.classList.add('hidden');
         editorBox.classList.remove('hidden');
         render();
+        loadOrders();
       });
+  }
+
+  var orderList = document.getElementById('orderList');
+  var orderCountEl = document.getElementById('orderCount');
+  var refreshOrdersBtn = document.getElementById('refreshOrdersBtn');
+  var orderMsg = document.getElementById('orderMsg');
+
+  function orderTime(t) {
+    var d = new Date(t);
+    if (isNaN(d.getTime())) return escapeHtml(t || '');
+    return escapeHtml(d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
+  }
+
+  function renderOrders(orders) {
+    orderCountEl.textContent = orders.length;
+    orderList.innerHTML = '';
+    if (!orders.length) {
+      orderList.innerHTML = '<div class="nophoto">No orders yet. New COD orders from the shop will show here.</div>';
+      return;
+    }
+    orders.forEach(function (o) {
+      var card = document.createElement('div');
+      card.className = 'card';
+      var itemsHtml = (o.items || []).map(function (it) {
+        return '<div>' + escapeHtml(it.qty) + ' × ' + escapeHtml(it.name) + ' — ৳' + escapeHtml(it.price) + '</div>';
+      }).join('');
+      card.innerHTML =
+        '<div class="pname">' + escapeHtml(o.orderNo || o.id || 'Order') + ' — ৳' + escapeHtml(o.total) + '</div>' +
+        '<div class="pid">' + orderTime(o.time) + '</div>' +
+        '<div style="margin-top:8px">' + itemsHtml + '</div>' +
+        '<div style="margin-top:8px;font-size:15px">' + escapeHtml(o.name) + ' · ' + escapeHtml(o.phone) + '<br>' + escapeHtml(o.address) + (o.zone ? ' (' + escapeHtml(o.zone) + ')' : '') + '</div>' +
+        '<button type="button" class="danger" data-order-del="' + escapeAttr(o.id) + '" data-order-no="' + escapeAttr(o.orderNo || '') + '">Delete this order</button>';
+      orderList.appendChild(card);
+    });
+    orderList.querySelectorAll('[data-order-del]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!btn.getAttribute('data-armed')) {
+          btn.setAttribute('data-armed', '1');
+          btn.textContent = 'Tap again to delete ' + (btn.getAttribute('data-order-no') || 'this order');
+          setTimeout(function () {
+            btn.removeAttribute('data-armed');
+            btn.textContent = 'Delete this order';
+          }, 5000);
+          return;
+        }
+        btn.disabled = true;
+        btn.textContent = 'Deleting…';
+        fetch('/api/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'delete', id: btn.getAttribute('data-order-del'), password: password })
+        }).then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); }).then(function (res) {
+          if (res.status === 200 && res.body && res.body.ok) {
+            showMsg(orderMsg, 'Order deleted.', true);
+            loadOrders();
+          } else {
+            showMsg(orderMsg, 'Could not delete. Try again.', false);
+            loadOrders();
+          }
+        }).catch(function () {
+          showMsg(orderMsg, 'Could not reach the server.', false);
+        });
+      });
+    });
+  }
+
+  function loadOrders() {
+    return fetch('/api/orders?password=' + encodeURIComponent(password), { cache: 'no-store' })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
+      .then(function (res) {
+        if (res.status === 200 && res.body && Array.isArray(res.body.orders)) renderOrders(res.body.orders);
+        else if (res.status === 401) showMsg(orderMsg, 'Wrong password. Log out and log in again.', false);
+        else showMsg(orderMsg, 'Could not load orders.', false);
+      })
+      .catch(function () { showMsg(orderMsg, 'Could not reach the server.', false); });
   }
 
   function tryLogin(pw) {
@@ -367,6 +448,11 @@
       if (ok) showMsg(saveMsg, 'Saved. The live shop shows the new names and prices after a reload.', true);
       else showMsg(saveMsg, 'Could not save. ' + (err || 'Try again.'), false);
     });
+  });
+
+  refreshOrdersBtn.addEventListener('click', function () {
+    showMsg(orderMsg, 'Refreshing…', true);
+    loadOrders();
   });
 
   logoutBtn.addEventListener('click', function () {
